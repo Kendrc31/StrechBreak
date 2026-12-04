@@ -2,9 +2,11 @@ package com.example.strechbreak.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,8 +35,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -423,11 +428,17 @@ fun SpatialStatBar(
     icon: ImageVector,
     modifier: Modifier = Modifier
 ) {
+    var hasAppeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        hasAppeared = true
+    }
+
+    val targetProgress = if (hasAppeared) progress.coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessLow
+        targetValue = targetProgress,
+        animationSpec = tween(
+            durationMillis = 750,
+            easing = FastOutSlowInEasing
         ),
         label = "spatialStatProgress"
     )
@@ -593,3 +604,115 @@ fun SpatialPrimaryButton(
         }
     }
 }
+
+/**
+ * Insignia de estado para el Monitor de Pantalla con punto luminoso pulsante
+ * cuando el servicio está corriendo activamente.
+ */
+@Composable
+fun SpatialMonitorStatusBadge(
+    label: String,
+    indicatorColor: Color,
+    isActivelyRunning: Boolean,
+    modifier: Modifier = Modifier,
+    pulseColor: Color = indicatorColor
+) {
+    val animatedColor by animateColorAsState(
+        targetValue = indicatorColor,
+        animationSpec = tween(durationMillis = 300),
+        label = "monitorBadgeTint"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(CircleShape)
+            .background(
+                if (isActivelyRunning) {
+                    pulseColor.copy(alpha = 0.11f)
+                } else {
+                    Color.White.copy(alpha = 0.06f)
+                }
+            )
+            .border(
+                width = 1.dp,
+                color = if (isActivelyRunning) {
+                    pulseColor.copy(alpha = 0.30f)
+                } else {
+                    Color.White.copy(alpha = 0.10f)
+                },
+                shape = CircleShape
+            )
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        if (isActivelyRunning) {
+            val infiniteTransition = rememberInfiniteTransition(label = "monitorStatusPulse")
+            val haloScale by infiniteTransition.animateFloat(
+                initialValue = 1.0f,
+                targetValue = 2.25f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1650, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "monitorHaloScale"
+            )
+            val haloAlpha by infiniteTransition.animateFloat(
+                initialValue = 0.55f,
+                targetValue = 0.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1650, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "monitorHaloAlpha"
+            )
+            val coreAlpha by infiniteTransition.animateFloat(
+                initialValue = 0.74f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "monitorCoreAlpha"
+            )
+
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .drawBehind {
+                        val baseRadius = 3.5.dp.toPx()
+                        drawCircle(
+                            color = pulseColor.copy(alpha = haloAlpha),
+                            radius = baseRadius * haloScale
+                        )
+                        drawCircle(
+                            color = animatedColor.copy(alpha = coreAlpha),
+                            radius = baseRadius
+                        )
+                    }
+            )
+        } else {
+            Box(
+                modifier = Modifier.size(14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(animatedColor)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(5.dp))
+
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = animatedColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+

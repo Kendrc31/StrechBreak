@@ -116,6 +116,17 @@ class HealthConnectManager(private val context: Context) {
         }
     }
 
+    fun openHealthConnectSettings() {
+        val settingsIntent = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(settingsIntent)
+        }.onFailure {
+            openHealthConnectPlayStore()
+        }
+    }
+
     /**
      * Dispara una sincronización en segundo plano (ej. en ON_RESUME o al abrir la app).
      */

@@ -8,7 +8,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -18,6 +20,7 @@ import com.example.strechbreak.domain.model.DetectedPosture
 import com.example.strechbreak.domain.model.MonitorActivityState
 import com.example.strechbreak.domain.model.PostureZone
 import com.example.strechbreak.domain.model.StretchTriggerOrigin
+import com.example.strechbreak.domain.usecase.ScreenTimerPolicy
 import java.util.Locale
 
 object NotificationHelper {
@@ -75,6 +78,39 @@ object NotificationHelper {
             NotificationManagerCompat.getEnabledListenerPackages(context)
                 .contains(context.packageName)
         }.getOrDefault(false)
+    }
+
+    fun openAppNotificationSettings(context: Context) {
+        val notifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(notifIntent)
+        }.onFailure {
+            openAppDetailsSettings(context)
+        }
+    }
+
+    fun openAppDetailsSettings(context: Context) {
+        val detailsIntent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(detailsIntent) }
+    }
+
+    fun openNotificationListenerSettings(context: Context) {
+        val listenerIntent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(listenerIntent)
+        }.onFailure {
+            openAppDetailsSettings(context)
+        }
     }
 
     fun buildOngoingNotification(
@@ -136,11 +172,7 @@ object NotificationHelper {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
-        val recommendedZone = if (origin == StretchTriggerOrigin.BUDS_ALERT) {
-            PostureZone.NECK
-        } else {
-            posture.recommendedZone
-        }
+        val recommendedZone = ScreenTimerPolicy.resolveRecommendedZone(posture, origin)
 
         val bodyText = when {
             origin == StretchTriggerOrigin.BUDS_ALERT ->

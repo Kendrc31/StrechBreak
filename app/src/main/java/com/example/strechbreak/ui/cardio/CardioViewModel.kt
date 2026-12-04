@@ -81,6 +81,10 @@ class CardioViewModel(
         container.healthConnectManager.openHealthConnectPlayStore()
     }
 
+    fun openHealthConnectSettings() {
+        container.healthConnectManager.openHealthConnectSettings()
+    }
+
     fun openAddDialog() {
         isDialogOpenFlow.value = true
     }

@@ -28,6 +28,7 @@ import com.example.strechbreak.domain.model.MonitorActivityState
 import com.example.strechbreak.domain.model.MotionState
 import com.example.strechbreak.domain.model.PostureZone
 import com.example.strechbreak.domain.model.StretchTriggerOrigin
+import com.example.strechbreak.domain.usecase.ScreenTimerPolicy
 import com.google.android.gms.location.ActivityRecognition
 import com.google.android.gms.location.ActivityRecognitionClient
 import com.google.android.gms.location.ActivityTransition
@@ -54,11 +55,14 @@ class ScreenTimerService : Service() {
         const val ACTION_QUICK_MOVED = "com.example.strechbreak.action.QUICK_MOVED"
         const val ACTION_SNOOZE = "com.example.strechbreak.action.SNOOZE_MONITOR"
 
-        fun start(context: Context) {
+        fun start(context: Context): Boolean {
             val intent = Intent(context, ScreenTimerService::class.java).apply {
                 action = ACTION_START
             }
-            ContextCompat.startForegroundService(context, intent)
+            return runCatching {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            }.getOrDefault(false)
         }
 
         fun stop(context: Context) {
@@ -136,13 +140,15 @@ class ScreenTimerService : Service() {
 
                 Intent.ACTION_SCREEN_ON,
                 Intent.ACTION_USER_PRESENT -> {
-                    if (!isScreenInteractive && screenOffElapsedRealtime > 0L) {
-                        val offDurationSec =
-                            (SystemClock.elapsedRealtime() - screenOffElapsedRealtime) / 1000L
-                        if (offDurationSec >= currentPrefs.gracePeriodSeconds) {
-                            resetCycleCounters()
-                            NotificationHelper.cancelAlertNotifications(this@ScreenTimerService)
-                        }
+                    val shouldReset = ScreenTimerPolicy.shouldResetAfterScreenOff(
+                        wasScreenInteractive = isScreenInteractive,
+                        screenOffElapsedRealtime = screenOffElapsedRealtime,
+                        nowElapsedRealtime = SystemClock.elapsedRealtime(),
+                        gracePeriodSeconds = currentPrefs.gracePeriodSeconds
+                    )
+                    if (shouldReset) {
+                        resetCycleCounters()
+                        NotificationHelper.cancelAlertNotifications(this@ScreenTimerService)
                     }
                     isScreenInteractive = true
                     screenOffElapsedRealtime = 0L
@@ -209,8 +215,7 @@ class ScreenTimerService : Service() {
 
             ACTION_SNOOZE -> {
                 NotificationHelper.cancelAlertNotifications(this)
-                val snoozeSeconds = if (currentPrefs.limitSeconds <= 15) 10 else 300
-                elapsedSeconds = (currentPrefs.limitSeconds - snoozeSeconds).coerceAtLeast(0)
+                elapsedSeconds = ScreenTimerPolicy.computeSnoozedElapsedSeconds(currentPrefs.limitSeconds)
                 alertFiredForCycle = false
                 if (isMonitorRunning) {
                     publishStateAndNotification(forceNotification = true)
@@ -237,16 +242,25 @@ class ScreenTimerService : Service() {
             dominantPosture = computeDominantPosture()
         )
 
-        ServiceCompat.startForeground(
-            this,
-            NotificationHelper.NOTIFICATION_ID_ONGOING,
-            initialNotification,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            } else {
-                0
-            }
-        )
+        val startedForeground = runCatching {
+            ServiceCompat.startForeground(
+                this,
+                NotificationHelper.NOTIFICATION_ID_ONGOING,
+                initialNotification,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                } else {
+                    0
+                }
+            )
+            true
+        }.getOrDefault(false)
+
+        if (!startedForeground) {
+            container.monitorStateHolder.onServiceStopped(currentPrefs.limitSeconds)
+            stopSelf()
+            return
+        }
 
         if (isMonitorRunning) {
             publishStateAndNotification(forceNotification = true)
@@ -306,36 +320,13 @@ class ScreenTimerService : Service() {
     }
 
     private fun evaluateCurrentActivityState(): MonitorActivityState {
-        if (!isScreenInteractive) {
-            return MonitorActivityState.PAUSED_SCREEN_OFF
-        }
-
-        if (currentPrefs.activeHoursEnabled && !isWithinActiveSchedule(
-                currentPrefs.startHour,
-                currentPrefs.endHour
-            )
-        ) {
-            return MonitorActivityState.PAUSED_OUTSIDE_HOURS
-        }
-
-        if (currentPrefs.pauseOnMotion && hasActivityRecognitionPermission()) {
-            return when (container.monitorStateHolder.motionState.value) {
-                MotionState.IN_VEHICLE -> MonitorActivityState.PAUSED_VEHICLE
-                MotionState.MOVING -> MonitorActivityState.PAUSED_MOVING
-                MotionState.STILL -> MonitorActivityState.COUNTING_STILL
-            }
-        }
-
-        return MonitorActivityState.COUNTING_STILL
-    }
-
-    private fun isWithinActiveSchedule(startHour: Int, endHour: Int): Boolean {
-        val nowHour = LocalTime.now().hour
-        return if (startHour <= endHour) {
-            nowHour in startHour until endHour
-        } else {
-            nowHour >= startHour || nowHour < endHour
-        }
+        return ScreenTimerPolicy.evaluateActivityState(
+            isScreenInteractive = isScreenInteractive,
+            prefs = currentPrefs,
+            hasActivityPermission = hasActivityRecognitionPermission(),
+            motionState = container.monitorStateHolder.motionState.value,
+            currentHour = LocalTime.now().hour
+        )
     }
 
     /**
@@ -354,15 +345,10 @@ class ScreenTimerService : Service() {
                 val values = event?.values ?: return
                 if (values.size < 3) return
 
-                val gy = values[1]
-                val gz = values[2]
-
-                when {
-                    // Teléfono casi horizontal o inclinado hacia el regazo (mirando hacia abajo)
-                    gz >= 7.1f -> headDownSamples += 1
-                    // Teléfono sostenido verticalmente frente al rostro/pecho
-                    gy >= 7.4f && abs(gz) < 6.2f -> armsRaisedSamples += 1
-                    else -> neutralSamples += 1
+                when (ScreenTimerPolicy.classifyGravitySample(gy = values[1], gz = values[2])) {
+                    DetectedPosture.HEAD_DOWN -> headDownSamples += 1
+                    DetectedPosture.ARMS_RAISED -> armsRaisedSamples += 1
+                    DetectedPosture.NEUTRAL -> neutralSamples += 1
                 }
                 publishStateAndNotification(forceNotification = false)
             }
@@ -397,21 +383,12 @@ class ScreenTimerService : Service() {
 
     private fun computeDominantPosture(): DetectedPosture {
         val currentStatus = container.monitorStateHolder.status.value
-        if (currentStatus.postureOrigin == StretchTriggerOrigin.BUDS_ALERT) {
-            return DetectedPosture.HEAD_DOWN
-        }
-
-        val total = headDownSamples + armsRaisedSamples + neutralSamples
-        if (total == 0) return DetectedPosture.NEUTRAL
-
-        return when {
-            headDownSamples >= armsRaisedSamples && headDownSamples >= neutralSamples && headDownSamples > 0 ->
-                DetectedPosture.HEAD_DOWN
-            armsRaisedSamples > headDownSamples && armsRaisedSamples >= neutralSamples ->
-                DetectedPosture.ARMS_RAISED
-            else ->
-                DetectedPosture.NEUTRAL
-        }
+        return ScreenTimerPolicy.computeDominantPosture(
+            postureOrigin = currentStatus.postureOrigin,
+            headDownSamples = headDownSamples,
+            armsRaisedSamples = armsRaisedSamples,
+            neutralSamples = neutralSamples
+        )
     }
 
     private fun resetCycleCounters() {
@@ -474,8 +451,15 @@ class ScreenTimerService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        registerReceiver(screenReceiver, filter)
-        isScreenReceiverRegistered = true
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            isScreenReceiverRegistered = true
+        }
     }
 
     private fun unregisterScreenReceiverIfNeeded() {

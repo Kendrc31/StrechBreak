@@ -1,10 +1,8 @@
 package com.example.strechbreak.ui.stretch
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -72,6 +70,7 @@ import com.example.strechbreak.domain.model.PostureZone
 import com.example.strechbreak.domain.model.StretchTriggerOrigin
 import com.example.strechbreak.service.NotificationHelper
 import com.example.strechbreak.ui.components.SpatialGlassCard
+import com.example.strechbreak.ui.components.SpatialMonitorStatusBadge
 import com.example.strechbreak.ui.components.SpatialPrimaryButton
 import com.example.strechbreak.ui.components.SpatialScreenHeader
 import com.example.strechbreak.ui.theme.SpatialCooldownRecovering
@@ -106,6 +105,9 @@ fun StretchScreen(
     var isBudsListenerGranted by remember {
         mutableStateOf(NotificationHelper.isNotificationListenerEnabled(context))
     }
+    var hasNotificationPerm by remember {
+        mutableStateOf(NotificationHelper.hasNotificationPermission(context))
+    }
     var hasActivityPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -114,15 +116,23 @@ fun StretchScreen(
             ) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var showNotifDeniedNotice by remember { mutableStateOf(false) }
+    var showActivityDeniedNotice by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 isBudsListenerGranted = NotificationHelper.isNotificationListenerEnabled(context)
-                hasActivityPerm = ContextCompat.checkSelfPermission(
+                val notifGranted = NotificationHelper.hasNotificationPermission(context)
+                hasNotificationPerm = notifGranted
+                if (notifGranted) showNotifDeniedNotice = false
+
+                val actGranted = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.ACTIVITY_RECOGNITION
                 ) == PackageManager.PERMISSION_GRANTED
+                hasActivityPerm = actGranted
+                if (actGranted) showActivityDeniedNotice = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -131,7 +141,9 @@ fun StretchScreen(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
+        hasNotificationPerm = granted
+        showNotifDeniedNotice = !granted
         viewModel.startMonitor()
     }
 
@@ -139,7 +151,13 @@ fun StretchScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasActivityPerm = granted
-        viewModel.setPauseOnMotion(true)
+        if (granted) {
+            showActivityDeniedNotice = false
+            viewModel.setPauseOnMotion(true)
+        } else {
+            showActivityDeniedNotice = true
+            viewModel.setPauseOnMotion(false)
+        }
     }
 
     fun handleStartOrStop() {
@@ -149,7 +167,12 @@ fun StretchScreen(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !NotificationHelper.hasNotificationPermission(context)
             ) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                runCatching {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }.onFailure {
+                    showNotifDeniedNotice = true
+                    viewModel.startMonitor()
+                }
             } else {
                 viewModel.startMonitor()
             }
@@ -190,6 +213,11 @@ fun StretchScreen(
                 MonitorActivityState.PAUSED_OUTSIDE_HOURS -> SpatialCooldownRecovering
                 MonitorActivityState.STOPPED -> SpatialTextSecondary
             }
+            val pulseTint = if (monitor.activityState == MonitorActivityState.COUNTING_STILL) {
+                SpatialMobility
+            } else {
+                SpatialCooldownRecovering
+            }
 
             SpatialGlassCard(
                 accentGlowColor = if (monitor.isRunning) SpatialMobility else null
@@ -205,26 +233,12 @@ fun StretchScreen(
                         color = SpatialTextPrimary
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(statusTint)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = monitor.activityState.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = statusTint
-                        )
-                    }
+                    SpatialMonitorStatusBadge(
+                        label = monitor.activityState.label,
+                        indicatorColor = statusTint,
+                        isActivelyRunning = monitor.isRunning,
+                        pulseColor = pulseTint
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -277,6 +291,28 @@ fun StretchScreen(
                         endColor = if (monitor.isRunning) SpatialStrengthDeep else SpatialVioletDeep,
                         onClick = ::handleStartOrStop
                     )
+                }
+
+                if (showNotifDeniedNotice || (monitor.isRunning && !hasNotificationPerm)) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = SpatialDivider)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Permiso de notificaciones denegado: el contador funciona en la app, pero para recibir avisos al cumplir tu tiempo límite activa las notificaciones en Ajustes.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SpatialTextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { NotificationHelper.openAppNotificationSettings(context) },
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "Habilitar notificaciones en Ajustes",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SpatialMobilityGlow
+                        )
+                    }
                 }
             }
         }
@@ -362,15 +398,40 @@ fun StretchScreen(
                     } else {
                         "Pausa el conteo automáticamente al caminar o ir en vehículo"
                     },
-                    checked = prefs.pauseOnMotion,
+                    checked = prefs.pauseOnMotion && hasActivityPerm,
                     onCheckedChange = { enabled ->
                         if (enabled && !hasActivityPerm) {
-                            activityRecognitionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                            runCatching {
+                                activityRecognitionLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
+                            }.onFailure {
+                                showActivityDeniedNotice = true
+                            }
                         } else {
+                            showActivityDeniedNotice = false
                             viewModel.setPauseOnMotion(enabled)
                         }
                     }
                 )
+
+                if (showActivityDeniedNotice) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Permiso de actividad física denegado. La app sigue funcionando normalmente; si deseas pausar el conteo al caminar o ir en vehículo, actívalo en Ajustes > Permisos.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SpatialTextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { NotificationHelper.openAppDetailsSettings(context) },
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "Abrir permisos de la app",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SpatialMobilityGlow
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -422,7 +483,7 @@ fun StretchScreen(
                             text = if (isBudsListenerGranted) {
                                 "Acceso a notificaciones activo • Listo para detectar alertas"
                             } else {
-                                "Opcional • Activa el acceso a notificaciones para vincular Buds"
+                                "100 % opcional • Activa el acceso a notificaciones si deseas vincular tus Buds"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (isBudsListenerGranted) SpatialLavender else SpatialTextSecondary
@@ -438,18 +499,19 @@ fun StretchScreen(
                     )
                 }
 
+                if (prefs.budsNeckAlertsEnabled && !isBudsListenerGranted) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "En Android 13–15, habilita StrechBreak en Acceso a notificaciones. Si el interruptor del sistema aparece bloqueado, permite antes «Ajustes restringidos» en Información de la aplicación.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SpatialTextSecondary
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                            )
-                        }
-                    },
+                    onClick = { NotificationHelper.openNotificationListenerSettings(context) },
                     shape = CircleShape,
                     modifier = Modifier.fillMaxWidth()
                 ) {

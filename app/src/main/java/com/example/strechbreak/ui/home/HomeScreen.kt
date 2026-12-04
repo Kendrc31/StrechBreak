@@ -37,9 +37,14 @@ import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,11 +55,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.strechbreak.domain.model.MonitorActivityState
 import com.example.strechbreak.domain.model.RecoveryStage
 import com.example.strechbreak.service.NotificationHelper
 import com.example.strechbreak.ui.components.SpatialGlassCard
+import com.example.strechbreak.ui.components.SpatialMonitorStatusBadge
 import com.example.strechbreak.ui.components.SpatialPrimaryButton
 import com.example.strechbreak.ui.components.SpatialStatBar
 import com.example.strechbreak.ui.theme.SpatialCardio
@@ -86,10 +95,30 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var hasNotificationPerm by remember {
+        mutableStateOf(NotificationHelper.hasNotificationPermission(context))
+    }
+    var showNotifDeniedNotice by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = NotificationHelper.hasNotificationPermission(context)
+                hasNotificationPerm = granted
+                if (granted) showNotifDeniedNotice = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
+        hasNotificationPerm = granted
+        showNotifDeniedNotice = !granted
         viewModel.startMonitor()
     }
 
@@ -120,10 +149,10 @@ fun HomeScreen(
                 SpatialStatBar(
                     label = "Fuerza",
                     valueText = "${state.weeklyStrength.distinctGroupsTrained}/${state.weeklyStrength.totalGroups}",
-                    subtitle = if (state.weeklyStrength.totalSessionsThisWeek == 0) {
-                        "Sin sesiones en los últimos 7 días"
-                    } else {
-                        "${state.weeklyStrength.totalSessionsThisWeek} sesiones esta semana"
+                    subtitle = when (val sessions = state.weeklyStrength.totalSessionsThisWeek) {
+                        0 -> "Sin sesiones en los últimos 7 días"
+                        1 -> "1 sesión esta semana"
+                        else -> "$sessions sesiones esta semana"
                     },
                     progress = state.weeklyStrength.hudProgress,
                     accentColor = SpatialStrength,
@@ -176,6 +205,11 @@ fun HomeScreen(
                 MonitorActivityState.PAUSED_OUTSIDE_HOURS -> SpatialCooldownRecovering
                 MonitorActivityState.STOPPED -> SpatialTextSecondary
             }
+            val pulseColor = if (monitor.activityState == MonitorActivityState.COUNTING_STILL) {
+                SpatialViolet
+            } else {
+                SpatialCooldownRecovering
+            }
 
             SpatialGlassCard(
                 accentGlowColor = if (monitor.isRunning) SpatialViolet else null
@@ -191,26 +225,12 @@ fun HomeScreen(
                         color = SpatialTextPrimary
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(indicatorColor)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = monitor.activityState.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = indicatorColor
-                        )
-                    }
+                    SpatialMonitorStatusBadge(
+                        label = monitor.activityState.label,
+                        indicatorColor = indicatorColor,
+                        isActivelyRunning = monitor.isRunning,
+                        pulseColor = pulseColor
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -267,12 +287,39 @@ fun HomeScreen(
                             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                 !NotificationHelper.hasNotificationPermission(context)
                             ) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                runCatching {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }.onFailure {
+                                    showNotifDeniedNotice = true
+                                    viewModel.startMonitor()
+                                }
                             } else {
                                 viewModel.startMonitor()
                             }
                         }
                     )
+                }
+
+                if (showNotifDeniedNotice || (monitor.isRunning && !hasNotificationPerm)) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = SpatialDivider)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Notificaciones desactivadas: el contador avanza en la app, pero no recibirás alertas al cumplir el límite. Puedes habilitarlas en Ajustes si lo deseas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SpatialTextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { NotificationHelper.openAppNotificationSettings(context) },
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = "Habilitar notificaciones en Ajustes",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SpatialLavender
+                        )
+                    }
                 }
             }
         }

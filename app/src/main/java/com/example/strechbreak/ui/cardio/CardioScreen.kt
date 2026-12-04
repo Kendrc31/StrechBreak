@@ -101,10 +101,13 @@ fun CardioScreen(
     viewModel: CardioViewModel
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var showPermissionDeniedHint by remember { mutableStateOf(false) }
 
     val healthPermissionLauncher = rememberLauncherForActivityResult(
         contract = PermissionController.createRequestPermissionResultContract()
-    ) {
+    ) { grantedPermissions ->
+        val grantedAny = grantedPermissions.intersect(viewModel.requiredHealthPermissions).isNotEmpty()
+        showPermissionDeniedHint = !grantedAny
         viewModel.refreshHealthConnect()
     }
 
@@ -208,9 +211,16 @@ fun CardioScreen(
             item {
                 HealthConnectStatusCard(
                     snapshot = state.healthSnapshot,
+                    showDeniedHint = showPermissionDeniedHint && !state.healthSnapshot.isConnected,
                     onConnectClick = {
-                        healthPermissionLauncher.launch(viewModel.requiredHealthPermissions)
+                        runCatching {
+                            healthPermissionLauncher.launch(viewModel.requiredHealthPermissions)
+                        }.onFailure {
+                            showPermissionDeniedHint = true
+                            viewModel.openHealthConnectSettings()
+                        }
                     },
+                    onOpenSettingsClick = viewModel::openHealthConnectSettings,
                     onRefreshClick = viewModel::refreshHealthConnect,
                     onUpdateStoreClick = viewModel::openHealthConnectStore
                 )
@@ -286,7 +296,9 @@ fun CardioScreen(
 @Composable
 private fun HealthConnectStatusCard(
     snapshot: HealthSyncSnapshot,
+    showDeniedHint: Boolean,
     onConnectClick: () -> Unit,
+    onOpenSettingsClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onUpdateStoreClick: () -> Unit
 ) {
@@ -407,6 +419,14 @@ private fun HealthConnectStatusCard(
 
         when {
             snapshot.availability == HealthConnectAvailability.AVAILABLE && !snapshot.isConnected -> {
+                if (showDeniedHint) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Permisos de Health Connect no concedidos. El registro manual sigue disponible; si deseas vincular tu Galaxy Fit más adelante, concédelos desde Health Connect.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SpatialTextSecondary
+                    )
+                }
                 Spacer(modifier = Modifier.height(14.dp))
                 SpatialPrimaryButton(
                     text = "Conectar Health Connect",
@@ -415,6 +435,19 @@ private fun HealthConnectStatusCard(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = onConnectClick
                 )
+                if (showDeniedHint) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onOpenSettingsClick,
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Abrir ajustes de Health Connect",
+                            color = SpatialLavender
+                        )
+                    }
+                }
             }
 
             snapshot.availability == HealthConnectAvailability.AVAILABLE &&
