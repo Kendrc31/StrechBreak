@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -25,37 +27,65 @@ import java.util.Locale
 
 object NotificationHelper {
 
-    const val CHANNEL_ONGOING = "stretch_monitor_ongoing"
-    const val CHANNEL_ALERTS = "stretch_break_alerts"
+    const val CHANNEL_ONGOING = "screen_timer_ongoing_channel"
+    const val CHANNEL_ALERTS = "stretch_alerts_heads_up_v2"
+
+    private const val LEGACY_CHANNEL_ONGOING = "stretch_monitor_ongoing"
+    private const val LEGACY_CHANNEL_ALERTS = "stretch_break_alerts"
 
     const val NOTIFICATION_ID_ONGOING = 1001
-    const val NOTIFICATION_ID_BREAK_ALERT = 1002
-    const val NOTIFICATION_ID_BUDS_ALERT = 1003
+    const val NOTIFICATION_ID_BREAK_ALERT = 2001
+    const val NOTIFICATION_ID_BUDS_ALERT = 2002
+    const val NOTIFICATION_ID_BOOT_PAUSED = 2003
+
+    private val COLOR_MONITOR_VIOLET = 0xFF9D5CFF.toInt()
+    private val COLOR_ALERT_BLUE = 0xFF388BFF.toInt()
 
     const val EXTRA_OPEN_STRETCH_SESSION = "extra_open_stretch_session"
     const val EXTRA_RECOMMENDED_ZONE = "extra_recommended_zone"
     const val EXTRA_TRIGGER_ORIGIN = "extra_trigger_origin"
     const val EXTRA_DETECTED_POSTURE = "extra_detected_posture"
+    const val EXTRA_REACTIVATE_MONITOR = "extra_reactivate_monitor"
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+        // Limpia canales antiguos para evitar caché de importancia baja o duplicados en Ajustes
+        runCatching {
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ONGOING)
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ALERTS)
+        }
+
+        // 1. Canal exclusivo para la notificación fija y silenciosa del cronómetro en curso
         val ongoingChannel = NotificationChannel(
             CHANNEL_ONGOING,
-            "Monitor de Pausa Activa",
+            "Monitor de Pausa Activa (En curso)",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Estado continuo del monitor inteligente de pantalla y postura"
+            description = "Estado continuo y silencioso del cronómetro de pantalla en segundo plano"
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(false)
         }
 
+        // 2. Canal de alta prioridad para alertas emergentes (Heads-Up Push)
+        val alertSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val alertAudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
         val alertsChannel = NotificationChannel(
             CHANNEL_ALERTS,
-            "Alertas de Estiramiento y Postura",
+            "Alertas Emergentes de Estiramiento",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Avisos cuando cumples el tiempo continuo de pantalla o alerta de Galaxy Buds"
+            description = "Avisos emergentes con sonido y vibración al cumplir el límite o por alerta de postura"
             enableVibration(true)
+            vibrationPattern = longArrayOf(0, 250, 150, 250)
+            setSound(alertSoundUri, alertAudioAttributes)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setBypassDnd(false)
         }
 
         manager.createNotificationChannel(ongoingChannel)
@@ -151,7 +181,8 @@ object NotificationHelper {
         }
 
         return NotificationCompat.Builder(context, CHANNEL_ONGOING)
-            .setSmallIcon(R.drawable.ic_stat_stretch)
+            .setSmallIcon(R.drawable.ic_stat_strechbreak)
+            .setColor(COLOR_MONITOR_VIOLET)
             .setContentTitle("Monitor de Pausa Activa")
             .setContentText(contentText)
             .setOngoing(true)
@@ -185,6 +216,50 @@ object NotificationHelper {
                 "Cumpliste tu tiempo continuo de pantalla • Levántate y descomprime la espalda."
         }
 
+        postHeadsUpStretchAlert(
+            context = context,
+            notificationId = NOTIFICATION_ID_BREAK_ALERT,
+            bodyText = bodyText,
+            recommendedZone = recommendedZone,
+            origin = origin,
+            posture = posture,
+            limitSeconds = limitSeconds,
+            baseRequestCode = 20
+        )
+    }
+
+    fun showBudsNeckAlertNotification(
+        context: Context,
+        limitSeconds: Int = 1800
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+
+        val bodyText =
+            "Detectamos una alerta de postura de tus Galaxy Buds • Toma un momento para estirar el cuello."
+
+        postHeadsUpStretchAlert(
+            context = context,
+            notificationId = NOTIFICATION_ID_BUDS_ALERT,
+            bodyText = bodyText,
+            recommendedZone = PostureZone.NECK,
+            origin = StretchTriggerOrigin.BUDS_ALERT,
+            posture = DetectedPosture.HEAD_DOWN,
+            limitSeconds = limitSeconds,
+            baseRequestCode = 30
+        )
+    }
+
+    private fun postHeadsUpStretchAlert(
+        context: Context,
+        notificationId: Int,
+        bodyText: String,
+        recommendedZone: PostureZone,
+        origin: StretchTriggerOrigin,
+        posture: DetectedPosture,
+        limitSeconds: Int,
+        baseRequestCode: Int
+    ) {
         val stretchNowIntent = buildOpenSessionIntent(
             context = context,
             zone = recommendedZone,
@@ -193,7 +268,7 @@ object NotificationHelper {
         )
         val stretchNowPending = PendingIntent.getActivity(
             context,
-            20,
+            baseRequestCode,
             stretchNowIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -205,7 +280,7 @@ object NotificationHelper {
         }
         val quickMovedPending = PendingIntent.getService(
             context,
-            21,
+            baseRequestCode + 1,
             quickMovedIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -216,19 +291,23 @@ object NotificationHelper {
         }
         val snoozePending = PendingIntent.getService(
             context,
-            22,
+            baseRequestCode + 2,
             snoozeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_stat_stretch)
+        val notification = NotificationCompat.Builder(context, "stretch_alerts_heads_up_v2")
+            .setSmallIcon(R.drawable.ic_stat_strechbreak)
+            .setColor(COLOR_ALERT_BLUE)
             .setContentTitle("Tiempo de moverse o estirarse")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setOnlyAlertOnce(false)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(stretchNowPending)
             .addAction(0, "Estirar ahora", stretchNowPending)
             .addAction(0, "Ya me moví", quickMovedPending)
@@ -237,44 +316,63 @@ object NotificationHelper {
 
         runCatching {
             NotificationManagerCompat.from(context)
-                .notify(NOTIFICATION_ID_BREAK_ALERT, notification)
+                .notify(notificationId, notification)
         }
     }
 
-    fun showBudsNeckAlertNotification(context: Context) {
+    /**
+     * Notificación de respaldo cuando Android 14/15 restringe el inicio automático
+     * de un ForegroundService de tipo specialUse tras BOOT_COMPLETED / MY_PACKAGE_REPLACED.
+     */
+    fun showMonitorPausedAfterBootNotification(context: Context) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
 
-        val openSessionIntent = buildOpenSessionIntent(
-            context = context,
-            zone = PostureZone.NECK,
-            origin = StretchTriggerOrigin.BUDS_ALERT,
-            posture = DetectedPosture.HEAD_DOWN
-        )
-        val openPending = PendingIntent.getActivity(
+        val reactivateServiceIntent = Intent(context, ScreenTimerService::class.java).apply {
+            action = ScreenTimerService.ACTION_REACTIVATE_FROM_NOTIFICATION
+        }
+        val reactivateActionPending = PendingIntent.getForegroundService(
             context,
-            30,
-            openSessionIntent,
+            41,
+            reactivateServiceIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val bodyText = "Detectamos una alerta de postura de tus Galaxy Buds. Abre la rutina guiada de cuello."
+        val openAndReactivateIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_NEW_TASK
+            putExtra(EXTRA_REACTIVATE_MONITOR, true)
+        }
+        val contentPending = PendingIntent.getActivity(
+            context,
+            42,
+            openAndReactivateIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_stat_stretch)
-            .setContentTitle("Tiempo de moverse o estirarse")
+        val bodyText =
+            "El sistema pausó el arranque automático tras reiniciar el dispositivo. Toca «Reactivar ahora» para reanudar el monitor."
+
+        val notification = NotificationCompat.Builder(context, "stretch_alerts_heads_up_v2")
+            .setSmallIcon(R.drawable.ic_stat_strechbreak)
+            .setColor(COLOR_MONITOR_VIOLET)
+            .setContentTitle("Monitor de postura en pausa")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setOnlyAlertOnce(false)
             .setAutoCancel(true)
-            .setContentIntent(openPending)
-            .addAction(0, "Estirar cuello", openPending)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(contentPending)
+            .addAction(0, "Reactivar ahora", reactivateActionPending)
             .build()
 
         runCatching {
             NotificationManagerCompat.from(context)
-                .notify(NOTIFICATION_ID_BUDS_ALERT, notification)
+                .notify(NOTIFICATION_ID_BOOT_PAUSED, notification)
         }
     }
 
@@ -282,6 +380,10 @@ object NotificationHelper {
         val manager = NotificationManagerCompat.from(context)
         manager.cancel(NOTIFICATION_ID_BREAK_ALERT)
         manager.cancel(NOTIFICATION_ID_BUDS_ALERT)
+    }
+
+    fun cancelBootPausedNotification(context: Context) {
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID_BOOT_PAUSED)
     }
 
     fun buildOpenSessionIntent(

@@ -76,7 +76,10 @@ class BudsPostureListenerService : NotificationListenerService() {
             if (!prefs.budsNeckAlertsEnabled) return@launch
 
             app.container.monitorStateHolder.onBudsNeckAlertDetected()
-            NotificationHelper.showBudsNeckAlertNotification(this@BudsPostureListenerService)
+            NotificationHelper.showBudsNeckAlertNotification(
+                context = this@BudsPostureListenerService,
+                limitSeconds = prefs.limitSeconds
+            )
         }
     }
 

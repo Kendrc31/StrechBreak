@@ -8,12 +8,16 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.util.Consumer
+import androidx.lifecycle.lifecycleScope
 import com.example.strechbreak.domain.model.DetectedPosture
 import com.example.strechbreak.domain.model.PostureZone
 import com.example.strechbreak.domain.model.StretchTriggerOrigin
 import com.example.strechbreak.service.NotificationHelper
+import com.example.strechbreak.service.ScreenTimerService
 import com.example.strechbreak.ui.navigation.AppNavHost
 import com.example.strechbreak.ui.theme.StrechBreakTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -39,6 +43,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        val appContainer = (application as StrechBreakApp).container
+        lifecycleScope.launch {
+            val prefs = appContainer.preferencesRepository.preferencesFlow.first()
+            if (prefs.monitorEnabled && !appContainer.monitorStateHolder.status.value.isRunning) {
+                ScreenTimerService.start(this@MainActivity)
+            }
+        }
+    }
+
     override fun onDestroy() {
         removeOnNewIntentListener(newIntentListener)
         super.onDestroy()
@@ -46,6 +61,17 @@ class MainActivity : ComponentActivity() {
 
     private fun handleSessionDeepLinkIntent(incomingIntent: Intent?) {
         if (incomingIntent == null) return
+
+        val shouldReactivate = incomingIntent.getBooleanExtra(
+            NotificationHelper.EXTRA_REACTIVATE_MONITOR,
+            false
+        )
+        if (shouldReactivate) {
+            incomingIntent.removeExtra(NotificationHelper.EXTRA_REACTIVATE_MONITOR)
+            NotificationHelper.cancelBootPausedNotification(this)
+            ScreenTimerService.start(this)
+        }
+
         val shouldOpen = incomingIntent.getBooleanExtra(
             NotificationHelper.EXTRA_OPEN_STRETCH_SESSION,
             false

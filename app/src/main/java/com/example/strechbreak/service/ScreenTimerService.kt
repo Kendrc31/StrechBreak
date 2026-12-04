@@ -54,8 +54,21 @@ class ScreenTimerService : Service() {
         const val ACTION_STRETCH_DONE = "com.example.strechbreak.action.STRETCH_DONE"
         const val ACTION_QUICK_MOVED = "com.example.strechbreak.action.QUICK_MOVED"
         const val ACTION_SNOOZE = "com.example.strechbreak.action.SNOOZE_MONITOR"
+        const val ACTION_REACTIVATE_FROM_NOTIFICATION =
+            "com.example.strechbreak.action.REACTIVATE_MONITOR"
+        const val EXTRA_FROM_BOOT_OR_UPDATE = "extra_from_boot_or_update"
+
+        private val ioPersistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun start(context: Context): Boolean {
+            val app = context.applicationContext as? StrechBreakApp
+            app?.let {
+                ioPersistenceScope.launch {
+                    it.container.preferencesRepository.setMonitorEnabled(true)
+                }
+            }
+            NotificationHelper.cancelBootPausedNotification(context)
+
             val intent = Intent(context, ScreenTimerService::class.java).apply {
                 action = ACTION_START
             }
@@ -67,6 +80,13 @@ class ScreenTimerService : Service() {
 
         fun stop(context: Context) {
             val app = context.applicationContext as? StrechBreakApp
+            app?.let {
+                ioPersistenceScope.launch {
+                    it.container.preferencesRepository.setMonitorEnabled(false)
+                }
+            }
+            NotificationHelper.cancelBootPausedNotification(context)
+
             val isRunning = app?.container?.monitorStateHolder?.status?.value?.isRunning == true
             if (isRunning) {
                 runCatching {
@@ -76,8 +96,8 @@ class ScreenTimerService : Service() {
                         }
                     )
                 }.onFailure {
-                    val limit = app?.container?.monitorStateHolder?.status?.value?.limitSeconds ?: 1800
-                    app?.container?.monitorStateHolder?.onServiceStopped(limit)
+                    val limit = app.container.monitorStateHolder.status.value.limitSeconds
+                    app.container.monitorStateHolder.onServiceStopped(limit)
                 }
             } else {
                 val limit = app?.container?.monitorStateHolder?.status?.value?.limitSeconds ?: 1800
@@ -172,6 +192,11 @@ class ScreenTimerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                // Solo cuando el usuario pulsa explícitamente Detener se apaga monitorEnabled
+                serviceScope.launch(Dispatchers.IO) {
+                    container.preferencesRepository.setMonitorEnabled(false)
+                }
+                NotificationHelper.cancelBootPausedNotification(this)
                 shutdownMonitor()
                 return START_NOT_STICKY
             }
@@ -223,15 +248,24 @@ class ScreenTimerService : Service() {
                 return START_STICKY
             }
 
-            ACTION_START, null -> {
-                startMonitorEngine()
+            ACTION_REACTIVATE_FROM_NOTIFICATION,
+            ACTION_START,
+            null -> {
+                NotificationHelper.cancelBootPausedNotification(this)
+                if (intent?.action == ACTION_START || intent?.action == ACTION_REACTIVATE_FROM_NOTIFICATION) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        container.preferencesRepository.setMonitorEnabled(true)
+                    }
+                }
+                val fromBoot = intent?.getBooleanExtra(EXTRA_FROM_BOOT_OR_UPDATE, false) == true
+                startMonitorEngine(triggeredFromBoot = fromBoot)
                 return START_STICKY
             }
         }
         return START_STICKY
     }
 
-    private fun startMonitorEngine() {
+    private fun startMonitorEngine(triggeredFromBoot: Boolean = false) {
         isScreenInteractive = powerManager.isInteractive
 
         val initialNotification = NotificationHelper.buildOngoingNotification(
@@ -257,6 +291,9 @@ class ScreenTimerService : Service() {
         }.getOrDefault(false)
 
         if (!startedForeground) {
+            if (triggeredFromBoot) {
+                NotificationHelper.showMonitorPausedAfterBootNotification(this)
+            }
             container.monitorStateHolder.onServiceStopped(currentPrefs.limitSeconds)
             stopSelf()
             return

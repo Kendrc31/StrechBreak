@@ -24,7 +24,8 @@ data class MonitorPreferences(
     val activeHoursEnabled: Boolean = false,
     val startHour: Int = 7,
     val endHour: Int = 22,
-    val budsNeckAlertsEnabled: Boolean = true
+    val budsNeckAlertsEnabled: Boolean = true,
+    val monitorEnabled: Boolean = false
 ) {
     val screenLimitSeconds: Int get() = limitSeconds
 }
@@ -39,6 +40,7 @@ class UserPreferencesRepository(private val context: Context) {
         val START_HOUR = intPreferencesKey("schedule_start_hour")
         val END_HOUR = intPreferencesKey("schedule_end_hour")
         val BUDS_NECK_ALERTS = booleanPreferencesKey("buds_neck_alerts_enabled")
+        val MONITOR_ENABLED = booleanPreferencesKey("monitor_enabled")
     }
 
     val preferencesFlow: Flow<MonitorPreferences> = context.dataStore.data
@@ -57,9 +59,14 @@ class UserPreferencesRepository(private val context: Context) {
                 activeHoursEnabled = prefs[Keys.ACTIVE_HOURS_ENABLED] ?: false,
                 startHour = prefs[Keys.START_HOUR] ?: 7,
                 endHour = prefs[Keys.END_HOUR] ?: 22,
-                budsNeckAlertsEnabled = prefs[Keys.BUDS_NECK_ALERTS] ?: true
+                budsNeckAlertsEnabled = prefs[Keys.BUDS_NECK_ALERTS] ?: true,
+                monitorEnabled = prefs[Keys.MONITOR_ENABLED] ?: false
             )
         }
+
+    suspend fun setMonitorEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.MONITOR_ENABLED] = enabled }
+    }
 
     suspend fun setScreenLimitSeconds(seconds: Int) {
         context.dataStore.edit { it[Keys.LIMIT_SECONDS] = seconds }
