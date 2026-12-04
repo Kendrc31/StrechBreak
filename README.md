@@ -7,7 +7,7 @@
 ![Activity Recognition](https://img.shields.io/badge/Activity_Recognition-Google_Play_Services-388BFF?logo=google&logoColor=white)
 ![Android SDK](https://img.shields.io/badge/SDK-Min_29_%7C_Target_35-0A0E1A?logo=android&logoColor=white)
 
-**StrechBreak** es una aplicación Android nativa construida en **Kotlin + Jetpack Compose** que unifica en un solo panel el entrenamiento de fuerza, la actividad cardiovascular diaria de tu reloj inteligente y la higiene postural frente a la pantalla.
+**StrechBreak** es una aplicación Android nativa construida en **Kotlin + Jetpack Compose** que unifica en un solo panel el entrenamiento de fuerza, la actividad cardiovascular diaria de tu reloj inteligente y la higiene postural frente a la pantalla. Hecha como proyecto personal por Kendall Andres Rodriguez Castro, inspirada en la app Fitness con la que cuentan los personajes en GTA VI.
 
 ### El problema que resuelve
 Quienes combinan trabajo o estudio prolongado con entrenamiento físico suelen enfrentar tres fricciones desconectadas:
