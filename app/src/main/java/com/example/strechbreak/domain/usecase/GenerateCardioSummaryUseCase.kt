@@ -5,8 +5,6 @@ import com.example.strechbreak.data.local.entity.CardioActivityEntity
 import com.example.strechbreak.domain.model.CardioDataSource
 import com.example.strechbreak.domain.model.CardioSessionItem
 import com.example.strechbreak.domain.model.CardioType
-import java.text.DecimalFormat
-import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -19,7 +17,9 @@ data class DailyCardioSummary(
     val totalDistanceKm: Double,
     val totalSteps: Int,
     val totalCalories: Int,
-    val hudProgress: Float
+    val hudProgress: Float,
+    /** Subtítulo corto para la fila de Cardio del HUD (ej. "138 pasos • 0.10 km"). */
+    val hudSubtitle: String = "Sin actividad hoy"
 )
 
 class GenerateCardioSummaryUseCase {
@@ -162,6 +162,17 @@ class GenerateCardioSummaryUseCase {
             else -> "0 min"
         }
 
+        val hudSubtitle = buildList {
+            if (totalSteps > 0) add("${formatSteps(totalSteps)} pasos")
+            if (totalDistanceKm > 0.0) add("${formatDistance(totalDistanceKm)} km")
+        }.joinToString(" • ").ifEmpty {
+            when (val sessionCount = combinedSessions.size) {
+                0 -> "Sin actividad hoy"
+                1 -> "1 sesión hoy"
+                else -> "$sessionCount sesiones hoy"
+            }
+        }
+
         return DailyCardioSummary(
             phrases = phrases,
             headlinePhrase = phrases.firstOrNull() ?: emptyInviteMessage,
@@ -171,7 +182,8 @@ class GenerateCardioSummaryUseCase {
             totalDistanceKm = totalDistanceKm,
             totalSteps = totalSteps,
             totalCalories = totalCalories,
-            hudProgress = progress
+            hudProgress = progress,
+            hudSubtitle = hudSubtitle
         )
     }
 
@@ -185,10 +197,13 @@ class GenerateCardioSummaryUseCase {
         }
     }
 
+    /**
+     * Distancias cortas (> 0 y < 1 km) con 2 decimales (ej. "0.07") para no redondear a "0.0";
+     * desde 1 km en adelante, 1 decimal (ej. "3.4").
+     */
     fun formatDistance(km: Double): String {
-        val symbols = DecimalFormatSymbols(Locale.US)
-        val formatter = DecimalFormat("0.0", symbols)
-        return formatter.format(km)
+        val pattern = if (km > 0.0 && km < 1.0) "%.2f" else "%.1f"
+        return String.format(Locale.US, pattern, km)
     }
 
     fun formatSteps(steps: Int): String {

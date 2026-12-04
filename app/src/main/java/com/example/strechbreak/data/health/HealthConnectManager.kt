@@ -177,22 +177,30 @@ class HealthConnectManager(private val context: Context) {
             val now = Instant.now()
             val todayLocal = LocalDate.now(zoneId)
             val startOfToday = todayLocal.atStartOfDay(zoneId).toInstant()
+            val startOfTomorrow = todayLocal.plusDays(1).atStartOfDay(zoneId).toInstant()
             val startOfLast7Days = todayLocal.minusDays(6).atStartOfDay(zoneId).toInstant()
 
-            val todaySteps = if (PERM_READ_STEPS in granted && now.isAfter(startOfToday)) {
-                readAggregatedSteps(client, startOfToday, now)
+            // Rango de día completo [00:00 hoy, 00:00 mañana) en zona local.
+            // Samsung Health escribe los pasos diarios como un único registro 00:00–23:59;
+            // si el rango terminara en now(), aggregate() prorratearía ese bloque según la hora
+            // actual y devolvería solo una fracción de los pasos reales.
+            val todayRange = TimeRangeFilter.between(startOfToday, startOfTomorrow)
+
+            val todaySteps = if (PERM_READ_STEPS in granted) {
+                readAggregatedSteps(client, todayRange)
             } else {
                 0
             }
 
-            val todayDistanceKm = if (PERM_READ_DISTANCE in granted && now.isAfter(startOfToday)) {
-                readAggregatedDistanceKm(client, startOfToday, now)
+            val todayDistanceKm = if (PERM_READ_DISTANCE in granted) {
+                readAggregatedDistanceKm(client, todayRange)
             } else {
                 0.0
             }
 
-            val todayCaloriesKcal = if (PERM_READ_CALORIES in granted && now.isAfter(startOfToday)) {
-                readAggregatedCaloriesKcal(client, startOfToday, now)
+            // Calorías totales (basal + actividad) de TotalCaloriesBurnedRecord.
+            val todayCaloriesKcal = if (PERM_READ_CALORIES in granted) {
+                readAggregatedCaloriesKcal(client, todayRange)
             } else {
                 0
             }
@@ -232,12 +240,17 @@ class HealthConnectManager(private val context: Context) {
         client: HealthConnectClient,
         start: Instant,
         end: Instant
+    ): Int = readAggregatedSteps(client, TimeRangeFilter.between(start, end))
+
+    private suspend fun readAggregatedSteps(
+        client: HealthConnectClient,
+        range: TimeRangeFilter
     ): Int {
         return runCatching {
             val result = client.aggregate(
                 AggregateRequest(
                     metrics = setOf(StepsRecord.COUNT_TOTAL),
-                    timeRangeFilter = TimeRangeFilter.between(start, end)
+                    timeRangeFilter = range
                 )
             )
             (result[StepsRecord.COUNT_TOTAL] ?: 0L).toInt().coerceAtLeast(0)
@@ -248,12 +261,17 @@ class HealthConnectManager(private val context: Context) {
         client: HealthConnectClient,
         start: Instant,
         end: Instant
+    ): Double = readAggregatedDistanceKm(client, TimeRangeFilter.between(start, end))
+
+    private suspend fun readAggregatedDistanceKm(
+        client: HealthConnectClient,
+        range: TimeRangeFilter
     ): Double {
         return runCatching {
             val result = client.aggregate(
                 AggregateRequest(
                     metrics = setOf(DistanceRecord.DISTANCE_TOTAL),
-                    timeRangeFilter = TimeRangeFilter.between(start, end)
+                    timeRangeFilter = range
                 )
             )
             (result[DistanceRecord.DISTANCE_TOTAL]?.inKilometers ?: 0.0).coerceAtLeast(0.0)
@@ -264,12 +282,17 @@ class HealthConnectManager(private val context: Context) {
         client: HealthConnectClient,
         start: Instant,
         end: Instant
+    ): Int = readAggregatedCaloriesKcal(client, TimeRangeFilter.between(start, end))
+
+    private suspend fun readAggregatedCaloriesKcal(
+        client: HealthConnectClient,
+        range: TimeRangeFilter
     ): Int {
         return runCatching {
             val result = client.aggregate(
                 AggregateRequest(
                     metrics = setOf(TotalCaloriesBurnedRecord.ENERGY_TOTAL),
-                    timeRangeFilter = TimeRangeFilter.between(start, end)
+                    timeRangeFilter = range
                 )
             )
             (result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories ?: 0.0)

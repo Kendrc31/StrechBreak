@@ -78,6 +78,7 @@ import com.example.strechbreak.domain.model.MuscleRecoveryStatus
 import com.example.strechbreak.domain.model.RecoveryStage
 import com.example.strechbreak.ui.components.SpatialGlassCard
 import com.example.strechbreak.ui.components.SpatialPrimaryButton
+import com.example.strechbreak.ui.components.SpatialScreenHeader
 import com.example.strechbreak.ui.theme.SpatialCooldownRecent
 import com.example.strechbreak.ui.theme.SpatialCooldownRecovering
 import com.example.strechbreak.ui.theme.SpatialDivider
@@ -120,19 +121,13 @@ fun StrengthScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Column {
-                    Text(
-                        text = "Fuerza",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = SpatialTextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Recuperación recomendada de 48 h por grupo muscular",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SpatialTextSecondary
-                    )
-                }
+                SpatialScreenHeader(
+                    title = "Fuerza",
+                    icon = Icons.Rounded.FitnessCenter,
+                    accentColor = SpatialStrength,
+                    iconTint = SpatialStrengthGlow,
+                    subtitle = "Recuperación recomendada de 48 h por grupo muscular"
+                )
             }
 
             // 6 tarjetas musculares compactas en cuadrícula 2x3

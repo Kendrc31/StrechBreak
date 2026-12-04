@@ -75,6 +75,7 @@ import com.example.strechbreak.domain.model.CardioSessionItem
 import com.example.strechbreak.domain.model.CardioType
 import com.example.strechbreak.ui.components.SpatialGlassCard
 import com.example.strechbreak.ui.components.SpatialPrimaryButton
+import com.example.strechbreak.ui.components.SpatialScreenHeader
 import com.example.strechbreak.ui.theme.SpatialCardio
 import com.example.strechbreak.ui.theme.SpatialCardioContainer
 import com.example.strechbreak.ui.theme.SpatialCardioDeep
@@ -122,28 +123,12 @@ fun CardioScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(SpatialCardioContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Favorite,
-                            contentDescription = null,
-                            tint = SpatialCardioGlow,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Cardio",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = SpatialTextPrimary
-                    )
-                }
+                SpatialScreenHeader(
+                    title = "Cardio",
+                    icon = Icons.Rounded.Favorite,
+                    accentColor = SpatialCardio,
+                    iconTint = SpatialCardioGlow
+                )
             }
 
             // 1. Bloque destacado: Resumen Diario en Lenguaje Natural + 4 métricas clave

@@ -138,7 +138,7 @@ fun HomeScreen(
                 SpatialStatBar(
                     label = "Cardio",
                     valueText = state.cardioSummary.hudValueText,
-                    subtitle = state.cardioSummary.headlinePhrase,
+                    subtitle = state.cardioSummary.hudSubtitle,
                     progress = state.cardioSummary.hudProgress,
                     accentColor = SpatialCardio,
                     glowColor = SpatialCardioGlow,
@@ -152,10 +152,10 @@ fun HomeScreen(
                 SpatialStatBar(
                     label = "Movilidad",
                     valueText = "${state.completedStretchesToday}/${state.dailyStretchGoal}",
-                    subtitle = if (state.completedStretchesToday == 0) {
-                        "Ninguna pausa activa completada hoy"
-                    } else {
-                        "${state.completedStretchesToday} pausas activas hoy"
+                    subtitle = when (val count = state.completedStretchesToday) {
+                        0 -> "Ninguna pausa activa completada hoy"
+                        1 -> "1 pausa activa hoy"
+                        else -> "$count pausas activas hoy"
                     },
                     progress = state.mobilityProgress,
                     accentColor = SpatialMobility,

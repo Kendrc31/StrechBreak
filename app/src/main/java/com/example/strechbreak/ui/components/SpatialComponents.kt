@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.strechbreak.ui.theme.SpatialBlack
@@ -108,6 +109,61 @@ fun SpatialAmbientBackground(
             },
         content = content
     )
+}
+
+/**
+ * Encabezado unificado de pantallas de módulo: ícono dentro de un círculo translúcido
+ * del color del módulo (alpha 0.18f, equivalente a los colores *Container) + título grande.
+ *
+ * @param accentColor color base del módulo (fondo del círculo).
+ * @param iconTint tinte del ícono; por defecto usa [accentColor] (se suele pasar la variante *Glow).
+ * @param subtitle texto opcional bajo el título.
+ */
+@Composable
+fun SpatialScreenHeader(
+    title: String,
+    icon: ImageVector,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+    iconTint: Color = accentColor,
+    subtitle: String? = null,
+    subtitleColor: Color = SpatialTextSecondary
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(accentColor.copy(alpha = 0x2E / 255f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge,
+                color = SpatialTextPrimary
+            )
+            if (subtitle != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = subtitleColor
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -234,12 +290,19 @@ fun FloatingSpatialNavBar(
                 spotColor = Color.Black.copy(alpha = 0.65f)
             )
             .clip(capsuleShape)
-            .background(Color(0xFF0A0E1A).copy(alpha = 0.84f))
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.10f),
-                        Color.White.copy(alpha = 0.03f)
+                        Color(0xFF0A0E1A).copy(alpha = 0.90f),
+                        Color(0xFF070A14).copy(alpha = 0.94f)
+                    )
+                )
+            )
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.08f),
+                        Color.White.copy(alpha = 0.02f)
                     )
                 )
             )
@@ -375,7 +438,10 @@ fun SpatialStatBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
                         .size(34.dp)
@@ -396,16 +462,20 @@ fun SpatialStatBar(
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.titleMedium,
-                        color = SpatialTextPrimary
+                        color = SpatialTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SpatialTextSecondary
+                        color = SpatialTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -416,7 +486,9 @@ fun SpatialStatBar(
                 text = valueText,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = glowColor
+                color = glowColor,
+                maxLines = 1,
+                softWrap = false
             )
         }
 

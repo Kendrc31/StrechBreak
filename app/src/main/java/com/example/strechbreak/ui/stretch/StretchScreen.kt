@@ -73,6 +73,7 @@ import com.example.strechbreak.domain.model.StretchTriggerOrigin
 import com.example.strechbreak.service.NotificationHelper
 import com.example.strechbreak.ui.components.SpatialGlassCard
 import com.example.strechbreak.ui.components.SpatialPrimaryButton
+import com.example.strechbreak.ui.components.SpatialScreenHeader
 import com.example.strechbreak.ui.theme.SpatialCooldownRecovering
 import com.example.strechbreak.ui.theme.SpatialDivider
 import com.example.strechbreak.ui.theme.SpatialLavender
@@ -169,19 +170,14 @@ fun StretchScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column {
-                Text(
-                    text = "Pausa Activa",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = SpatialTextPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Pausas completadas hoy: ${state.todayLogs.size}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SpatialMobilityGlow
-                )
-            }
+            SpatialScreenHeader(
+                title = "Pausa Activa",
+                icon = Icons.Rounded.SelfImprovement,
+                accentColor = SpatialMobility,
+                iconTint = SpatialMobilityGlow,
+                subtitle = "Pausas completadas hoy: ${state.todayLogs.size}",
+                subtitleColor = SpatialMobilityGlow
+            )
         }
 
         // 1. Tarjeta espacial de control en vivo del Monitor
